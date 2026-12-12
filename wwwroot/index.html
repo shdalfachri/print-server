@@ -93,6 +93,13 @@
     <ul class="files" id="fileList"></ul>
     <div class="row">
       <div><label>Jumlah copy</label><input id="copies" type="number" min="1" max="50" value="1"></div>
+      <div id="pagesWrap"><label>Halaman (PDF)</label>
+        <div style="display:flex;gap:6px;align-items:center">
+          <select id="pageMode"><option value="all">Semua halaman</option><option value="custom">Pilih halaman</option></select>
+          <input id="pages" type="text" placeholder="mis. 1-3, 5, 8-" class="hidden" style="width:140px;padding:9px 10px;border:1px solid #d1d5db;border-radius:8px;font-size:1rem">
+        </div>
+        <div id="pagesHint" style="font-size:.75rem;margin-top:3px;color:var(--mut)"></div>
+      </div>
       <div id="fitWrap" class="hidden"><label>Posisi di kartu</label>
         <select id="fit">
           <option value="Fill">Penuh (crop sedikit)</option>
@@ -148,8 +155,34 @@ function updateBtn() {
   $('btnPrint').disabled = files.length === 0 || !mode;
   $('btnPrint').textContent = mode === 'Card' ? 'Print Kartu' : mode === 'Document' ? 'Print Dokumen' : 'Pilih jenis cetak dulu';
   $('fitWrap').classList.toggle('hidden', mode !== 'Card');
+  // Pilihan halaman hanya relevan kalau ada PDF (gambar selalu 1 halaman).
+  $('pagesWrap').classList.toggle('hidden', !files.some(isPdf));
+  const custom = $('pageMode').value === 'custom';
+  $('pages').classList.toggle('hidden', !custom);
+  const pv = pagesError();
+  $('pages').style.borderColor = custom && pv ? 'var(--err)' : '#d1d5db';
+  $('pages').title = pv || '';
+  $('pagesHint').textContent = !custom ? '' : pv || 'Contoh: 1-3, 5, 8- (8- = halaman 8 sampai akhir). Berlaku untuk semua PDF yang dipilih.';
+  $('pagesHint').style.color = custom && pv ? 'var(--err)' : 'var(--mut)';
+  if (custom && files.some(isPdf) && pv) $('btnPrint').disabled = true;
   document.querySelectorAll('.mode').forEach(b => b.classList.toggle('sel', b.dataset.mode === mode));
 }
+// Validasi format pilihan halaman di browser (jumlah halaman dicek server saat upload).
+function pagesError() {
+  if ($('pageMode').value !== 'custom') return '';
+  const v = $('pages').value.trim();
+  if (!v) return 'Isi nomor halaman, mis. 1-3, 5';
+  for (const raw of v.split(/[,;]/).map(x => x.trim()).filter(Boolean)) {
+    const m = raw.replace(/\s/g, '').replace(/[–—]/g, '-').match(/^(\d*)(-?)(\d*)$/);
+    if (!m || (!m[1] && !m[3]) || (!m[2] && !m[1])) return `"${raw}" tidak valid (contoh: 1-3, 5, 8-)`;
+    const a = m[1] ? +m[1] : 1, b = m[3] ? +m[3] : Infinity;
+    if (a < 1 || (m[3] && b < 1)) return `"${raw}": halaman mulai dari 1`;
+    if (m[2] && a > b) return `"${raw}": awal lebih besar dari akhir`;
+  }
+  return '';
+}
+$('pageMode').onchange = () => { updateBtn(); if ($('pageMode').value === 'custom') $('pages').focus(); };
+$('pages').oninput = updateBtn;
 document.querySelectorAll('.mode').forEach(b => b.onclick = () => { mode = b.dataset.mode; localStorage.setItem('mode', mode); updateBtn(); });
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
@@ -199,6 +232,7 @@ $('btnPrint').onclick = async () => {
   const fd = new FormData();
   files.forEach(f => fd.append('files', f, f.name));
   fd.append('copies', $('copies').value);
+  fd.append('pages', $('pageMode').value === 'custom' ? $('pages').value.trim() : '');
   fd.append('fit', $('fit').value);
   fd.append('mode', mode);
   fd.append('printer', printer);
@@ -293,7 +327,7 @@ async function refresh() {
 
     $('jobs').innerHTML = s.jobs.length ? s.jobs.map(j => `
       <div class="job">
-        <div>${esc(j.fileName)}<div class="meta">${j.createdAt} · ${esc(j.shortId)} · ${esc(j.printer)} · ${esc(j.profileLabel)} · ${j.copies}x${j.pages ? ` · ${j.pages} hal` : ''}</div>
+        <div>${esc(j.fileName)}<div class="meta">${j.createdAt} · ${esc(j.shortId)} · ${esc(j.printer)} · ${esc(j.profileLabel)} · ${j.copies}x${j.pageRange ? ` · hal ${esc(j.pageRange)}` : ''}${j.pages ? ` · ${j.pages}${j.totalPages && j.totalPages !== j.pages ? '/' + j.totalPages : ''} hal` : ''}</div>
           ${j.message ? `<div class="meta">${esc(j.message)}</div>` : ''}</div>
         <div style="text-align:right"><div class="st ${j.state}">${stLabel[j.state] || j.state}</div>
           ${['Queued','WaitingPaper'].includes(j.state) ? `<button class="sec small" onclick="cancelJob('${j.id}')">Batal</button>` : ''}</div>

@@ -87,6 +87,11 @@ public sealed class PrintJob
     public DateTime CreatedAt { get; } = DateTime.Now;
     public volatile JobState State = JobState.Queued;
     public string? Message { get; set; }
+    /// <summary>Jumlah halaman yang dicetak (setelah pilihan halaman, sebelum dikali copy).</summary>
     public int? Pages { get; set; }
+    /// <summary>Jumlah halaman dokumen asli.</summary>
+    public int? TotalPages { get; set; }
+    /// <summary>Pilihan halaman, mis. "1-3, 5". Null/kosong = semua halaman. Hanya untuk PDF.</summary>
+    public string? PageRange { get; init; }
     public volatile bool CancelRequested;
 }

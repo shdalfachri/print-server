@@ -104,6 +104,8 @@ app.MapGet("/api/status", (string? printer, PrintQueueService q) =>
         state = j.State.ToString(),
         message = j.Message,
         pages = j.Pages,
+        totalPages = j.TotalPages,
+        pageRange = j.PageRange,
         createdAt = j.CreatedAt.ToString("HH:mm:ss"),
     }),
     };
@@ -116,6 +118,10 @@ app.MapPost("/api/print", async (HttpRequest req, PrintQueueService q) =>
     if (form.Files.Count == 0) return Results.BadRequest(new { error = "Tidak ada file" });
 
     int copies = int.TryParse(form["copies"], out var c) ? Math.Clamp(c, 1, 50) : 1;
+    var pageRange = form["pages"].ToString().Trim();
+    if (PageRange.IsAll(pageRange)) pageRange = "";
+    try { PageRange.Validate(pageRange); }
+    catch (FormatException ex) { return Results.BadRequest(new { error = "Pilihan halaman: " + ex.Message }); }
     var fitCard = Enum.TryParse<FitMode>(form["fit"], true, out var fm) ? fm : FitMode.Fill;
 
     // Mode dipilih user: "Card" (4x6 glossy high) atau "Document" (A4 plain standard), apa pun format filenya.
@@ -140,6 +146,22 @@ app.MapPost("/api/print", async (HttpRequest req, PrintQueueService q) =>
         var stored = Path.Combine(uploadDir, $"{Guid.NewGuid():N}{ext.ToLowerInvariant()}");
         await using (var fs = File.Create(stored)) await file.CopyToAsync(fs);
 
+        // Cek pilihan halaman terhadap jumlah halaman PDF sekarang juga, supaya error langsung terlihat saat upload.
+        if (kind == FileKind.Pdf && pageRange != "")
+        {
+            try
+            {
+                var total = Sta.Run(() => PrintEngine.CountPages(stored, kind));
+                PageRange.Parse(pageRange, total);
+            }
+            catch (Exception ex)
+            {
+                errors.Add($"{file.FileName}: {(ex is FormatException ? "pilihan halaman " : "")}{ex.Message}");
+                try { File.Delete(stored); } catch { }
+                continue;
+            }
+        }
+
         var job = q.Enqueue(new PrintJob
         {
             FileName = Path.GetFileName(file.FileName),
@@ -148,6 +170,7 @@ app.MapPost("/api/print", async (HttpRequest req, PrintQueueService q) =>
             Kind = kind,
             Profile = mode,
             Copies = copies,
+            PageRange = kind == FileKind.Pdf && pageRange != "" ? pageRange : null,
             Fit = mode == "Card" ? fitCard : FitMode.ShrinkOnly,
         });
         created.Add(new { id = job.Id, job.FileName, job.Profile });
