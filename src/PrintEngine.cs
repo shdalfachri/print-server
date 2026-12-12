@@ -180,21 +180,23 @@ public sealed class SourcePaginator : DocumentPaginator
     readonly FitMode _fit;
     readonly int _copies;
     readonly double _dpi;
+    readonly IReadOnlyList<int> _pages; // index halaman sumber yang dicetak (0-based, urut)
 
-    public SourcePaginator(IPageSource src, PageGeometry geo, FitMode fit, int copies, double dpi)
+    public SourcePaginator(IPageSource src, PageGeometry geo, FitMode fit, int copies, double dpi, IReadOnlyList<int>? pages = null)
     {
         _src = src; _geo = geo; _fit = fit; _copies = Math.Max(1, copies); _dpi = dpi;
+        _pages = pages is { Count: > 0 } ? pages : Enumerable.Range(0, src.PageCount).ToList();
         PageSize = geo.Page;
     }
 
     public override bool IsPageCountValid => true;
-    public override int PageCount => _src.PageCount * _copies;
+    public override int PageCount => _pages.Count * _copies;
     public override WpfSize PageSize { get; set; }
     public override IDocumentPaginatorSource? Source => null;
 
     public override DocumentPage GetPage(int pageNumber)
     {
-        var idx = pageNumber % _src.PageCount;
+        var idx = _pages[pageNumber % _pages.Count];
         var visual = BuildVisual(idx);
         var full = new Rect(_geo.Page);
         return new DocumentPage(visual, _geo.Page, full, full);
@@ -249,6 +251,14 @@ public sealed class SourcePaginator : DocumentPaginator
 
 public static class PrintEngine
 {
+    /// <summary>Jumlah halaman file (PDF dibuka sebentar; gambar = 1).</summary>
+    public static int CountPages(string path, FileKind kind)
+    {
+        if (kind == FileKind.Image) return 1;
+        using var src = new PdfSource(path);
+        return src.PageCount;
+    }
+
     public static IPageSource Open(string path, FileKind kind) =>
         kind == FileKind.Pdf ? new PdfSource(path) : new ImageSource(path);
 
@@ -297,10 +307,14 @@ public static class PrintEngine
         var geo = PageGeometry.From(queue, ticket, borderless);
 
         using var src = Open(job.StoredPath, job.Kind);
-        job.Pages = src.PageCount;
+        // Pilihan halaman hanya berlaku untuk PDF; gambar selalu 1 halaman.
+        var pages = job.Kind == FileKind.Pdf ? PageRange.Parse(job.PageRange, src.PageCount) : [0];
+        job.Pages = pages.Count;
+        job.TotalPages = src.PageCount;
+        if (pages.Count != src.PageCount) log($"Halaman: {PageRange.Describe(pages)} dari {src.PageCount}");
         // Kartu (4x6 high quality) dirender 600 dpi, dokumen pakai DocumentDpi.
         double dpi = job.Profile == "Card" ? 600 : cfg.DocumentDpi;
-        var paginator = new SourcePaginator(src, geo, job.Fit, job.Copies, dpi);
+        var paginator = new SourcePaginator(src, geo, job.Fit, job.Copies, dpi, pages);
 
         queue.CurrentJobSettings.Description = Spooler.DocumentName(job); // dikenali di panel Antrean Windows
         var writer = PrintQueue.CreateXpsDocumentWriter(queue);

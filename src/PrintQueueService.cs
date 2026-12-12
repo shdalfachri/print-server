@@ -129,7 +129,7 @@ public sealed class PrintQueueService : IDisposable
             lock (_lock) _paper[job.Printer] = job.Profile;
             job.State = JobState.Sent;
             var warn = notes.Where(n => n.StartsWith("PERINGATAN")).ToList();
-            job.Message = $"Terkirim ke printer ({job.Pages} hal x {job.Copies})" + (warn.Count > 0 ? " | " + string.Join(" | ", warn) : "");
+            job.Message = $"Terkirim ke printer ({job.Pages}{(job.TotalPages is { } t && t != job.Pages ? $" dari {t}" : "")} hal x {job.Copies})" + (warn.Count > 0 ? " | " + string.Join(" | ", warn) : "");
         }
         catch (Exception ex)
         {
