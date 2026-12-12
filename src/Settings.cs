@@ -16,6 +16,8 @@ public sealed class AppSettings
             ?? Printer;
     }
     public string Pin { get; set; } = "";
+    /// <summary>PIN admin untuk mengatur antrean Windows (batal/jeda/lanjut/ulang/kosongkan). Kosong = fitur atur dimatikan.</summary>
+    public string AdminPin { get; set; } = "";
     public int DocumentDpi { get; set; } = 300;
     public int MaxUploadMB { get; set; } = 100;
     public bool ConfirmPaperChange { get; set; } = true;

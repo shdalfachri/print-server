@@ -6,7 +6,7 @@ using PrintServer;
 //   PrintServer --printers                         : daftar printer di laptop
 //   PrintServer --selftest ["Nama Printer"]        : cek PrintTicket kedua profil
 //   PrintServer --preview <file> [outDir] [Card|Document] ["Nama Printer"] : render preview PNG (tidak mencetak)
-if (args.Length > 0 && args[0] is "--selftest" or "--preview" or "--printers")
+if (args.Length > 0 && args[0] is "--selftest" or "--preview" or "--printers" or "--spool")
     return RunCli(args);
 
 var builder = WebApplication.CreateBuilder(args);
@@ -48,6 +48,7 @@ app.MapGet("/api/info", () => new
     defaultPrinter = cfg.ResolveDefaultPrinter(),
     pinRequired = !string.IsNullOrEmpty(cfg.Pin),
     confirmPaperChange = cfg.ConfirmPaperChange,
+    adminEnabled = !string.IsNullOrEmpty(cfg.AdminPin),
     profiles = cfg.Profiles.ToDictionary(p => p.Key, p => p.Value.Label),
 });
 
@@ -94,6 +95,7 @@ app.MapGet("/api/status", (string? printer, PrintQueueService q) =>
     jobs = q.Snapshot().Select(j => new
     {
         id = j.Id,
+        shortId = j.Id.ToString("N")[..6],
         printer = j.Printer,
         fileName = j.FileName,
         profile = j.Profile,
@@ -163,6 +165,53 @@ app.MapPost("/api/paper/{profile}", (string profile, string printer, PrintQueueS
     return Results.Ok();
 });
 
+// ---- Antrean Windows (spooler) di laptop server ----
+// Lihat: semua pengguna web (pakai PIN biasa kalau di-set). Atur: wajib PIN admin (header X-Admin-Pin).
+app.MapGet("/api/spool", () =>
+{
+    try { return Results.Ok(new { adminEnabled = !string.IsNullOrEmpty(cfg.AdminPin), queues = Sta.Run(() => Spooler.Snapshot(cfg)) }); }
+    catch (Exception ex) { return Results.BadRequest(new { error = "Gagal membaca antrean Windows: " + ex.Message }); }
+});
+
+IResult? CheckAdmin(HttpRequest req)
+{
+    if (string.IsNullOrEmpty(cfg.AdminPin))
+        return Results.Json(new { error = "Fitur atur antrean dimatikan. Isi AdminPin di appsettings.json lalu restart server." }, statusCode: 403);
+    var pin = req.Headers["X-Admin-Pin"].FirstOrDefault();
+    if (pin != cfg.AdminPin)
+    {
+        Thread.Sleep(500); // perlambat tebak-tebakan PIN
+        return Results.Json(new { error = "PIN admin salah" }, statusCode: 401);
+    }
+    return null;
+}
+
+IResult RunSpool(Action a, string okMsg)
+{
+    try { Sta.Run(() => { a(); return 0; }); return Results.Ok(new { message = okMsg }); }
+    catch (UnauthorizedAccessException ex) { return Results.Json(new { error = ex.Message }, statusCode: 403); }
+    catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
+    catch (Exception ex) { return Results.BadRequest(new { error = "Gagal: " + ex.Message }); }
+}
+
+app.MapPost("/api/admin/check", (HttpRequest req) => CheckAdmin(req) ?? Results.Ok(new { ok = true }));
+
+app.MapPost("/api/spool/job", (HttpRequest req, string printer, int id, string action) =>
+{
+    if (CheckAdmin(req) is { } deny) return deny;
+    if (!Spooler.JobActions.Contains(action)) return Results.BadRequest(new { error = "Aksi tidak dikenal" });
+    app.Logger.LogInformation("ADMIN {Ip}: job {Id} di {Printer} -> {Action}", req.HttpContext.Connection.RemoteIpAddress, id, printer, action);
+    return RunSpool(() => Spooler.JobAction(cfg, printer, id, action), "OK");
+});
+
+app.MapPost("/api/spool/queue", (HttpRequest req, string printer, string action) =>
+{
+    if (CheckAdmin(req) is { } deny) return deny;
+    if (!Spooler.QueueActions.Contains(action)) return Results.BadRequest(new { error = "Aksi tidak dikenal" });
+    app.Logger.LogInformation("ADMIN {Ip}: printer {Printer} -> {Action}", req.HttpContext.Connection.RemoteIpAddress, printer, action);
+    return RunSpool(() => Spooler.QueueAction(cfg, printer, action), "OK");
+});
+
 app.MapPost("/api/jobs/clear", (PrintQueueService q) => { q.ClearFinished(); return Results.Ok(); });
 
 foreach (var pr in Printers.List(cfg.HidePrinters))
@@ -193,6 +242,15 @@ static int RunCli(string[] args)
                 Console.WriteLine($"Default web: {cfg.ResolveDefaultPrinter()}");
                 foreach (var p in Printers.List())
                     Console.WriteLine($"  {(cfg.HidePrinters.Any(h => p.Name.Contains(h, StringComparison.OrdinalIgnoreCase)) ? "[hidden] " : "")}{p.Name} | port={p.Port} | online={p.Online} | {p.Status}{(p.IsDefault ? " | default Windows" : "")}");
+            }
+            else if (args[0] == "--spool")
+            {
+                foreach (var q in Spooler.Snapshot(cfg))
+                {
+                    Console.WriteLine($"{q.Name}{(q.RouteOf is null ? "" : $" (antrean {q.RouteOf})")} | paused={q.Paused} | {q.Status} | {q.Jobs.Count} job{(q.Error is null ? "" : " | ERROR " + q.Error)}");
+                    foreach (var j in q.Jobs)
+                        Console.WriteLine($"  #{j.Id} [{j.SourceLabel}{(j.WebJobId is null ? "" : " " + j.WebJobId)}] {j.Document} | {j.Owner} | {j.Status} | {j.PagesPrinted}/{j.Pages} hal | {j.SizeBytes / 1024} KB | {j.Submitted}");
+                }
             }
             else if (args[0] == "--selftest")
             {
