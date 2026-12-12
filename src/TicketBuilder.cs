@@ -45,7 +45,9 @@ public static class TicketBuilder
             }
             // Pakai opsi cadangan untuk fitur yang hanya punya alternatif "matikan" (mis. borderless tidak didukung).
             if (chosen is not null && Local((string?)chosen.Attribute("name")) == "None" && candidates[0] != "None")
-                warnings.Add($"{featureName}: {candidates[0]} tidak didukung printer ini, dipakai None");
+                warnings.Add(featureName == "PageBorderless"
+                    ? "Borderless tidak bisa diatur dari aplikasi untuk driver ini, dipakai Off. Atur lewat antrean khusus (PrinterRoutes) dengan Borderless dicentang di Printing Preferences."
+                    : $"{featureName}: {candidates[0]} tidak tersedia lewat aplikasi untuk driver ini, dipakai None");
             if (chosen is null)
             {
                 var avail = string.Join(", ", feature.Elements(Psf + "Option").Select(o => Local((string?)o.Attribute("name"))));
@@ -89,6 +91,51 @@ public static class TicketBuilder
         }
 
         return new Result(merged, selected, warnings);
+    }
+
+    /// <summary>
+    /// Pakai PrintTicket antrean apa adanya (hasil Printing Preferences di Windows), tanpa delta dari profil.
+    /// Dipakai untuk driver yang menyimpan setting penting (mis. borderless Epson) di data privat driver
+    /// (ns0000:PageDevmodeSnapshot) yang tidak bisa diatur lewat PrintTicket standar.
+    /// Profil hanya dipakai untuk mengecek apakah setting antrean sudah sesuai (peringatan, bukan dipaksa).
+    /// </summary>
+    public static Result FromQueue(PrintQueue queue, ProfileSettings profile)
+    {
+        var ticket = (queue.UserPrintTicket ?? queue.DefaultPrintTicket).Clone();
+
+        XDocument caps;
+        using (var ms = queue.GetPrintCapabilitiesAsXml(ticket))
+            caps = XDocument.Load(ms);
+        XDocument tx;
+        using (var ms = ticket.GetXmlStream())
+            tx = XDocument.Load(ms);
+
+        // Buang fitur PageBorderless (driver Epson hanya kenal "None" di sini). Kalau ikut dikirim,
+        // driver bisa menimpa centang Borderless dari Printing Preferences saat ticket diubah jadi DEVMODE.
+        tx.Root!.Elements(Psf + "Feature").Where(f => Local((string?)f.Attribute("name")) == "PageBorderless").Remove();
+        var outMs = new MemoryStream();
+        tx.Save(outMs);
+        outMs.Position = 0;
+        ticket = new PrintTicket(outMs);
+
+        var selected = new Dictionary<string, string>();
+        var warnings = new List<string>();
+        foreach (var (featureName, wanted) in profile.Features)
+        {
+            if (featureName == "PageBorderless") continue; // tidak terbaca lewat PrintTicket, diatur di Printing Preferences
+            var f = tx.Root.Elements(Psf + "Feature").FirstOrDefault(x => Local((string?)x.Attribute("name")) == featureName);
+            var optName = Local((string?)f?.Element(Psf + "Option")?.Attribute("name"));
+            var display = caps.Root!.Elements(Psf + "Feature")
+                .FirstOrDefault(x => Local((string?)x.Attribute("name")) == featureName)?
+                .Elements(Psf + "Option").FirstOrDefault(o => Local((string?)o.Attribute("name")) == optName)?
+                .Elements(Psf + "Property").FirstOrDefault(p => Local((string?)p.Attribute("name")) == "DisplayName")?
+                .Element(Psf + "Value")?.Value;
+            selected[featureName] = optName == "" ? "(default)" : display is null ? optName : $"{optName} ({display})";
+            if (optName != "" && wanted.Length > 0 && !wanted.Contains(optName))
+                warnings.Add($"{featureName} di antrean \"{queue.Name}\" = {display ?? optName}, bukan yang diharapkan ({string.Join("/", wanted)}). Ubah lewat Printing Preferences antrean itu.");
+        }
+        selected["PageBorderless"] = "(ikut Printing Preferences antrean)";
+        return new Result(ticket, selected, warnings);
     }
 
     static string Local(string? qname) =>

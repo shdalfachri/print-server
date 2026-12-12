@@ -21,6 +21,35 @@ public sealed class AppSettings
     public bool ConfirmPaperChange { get; set; } = true;
     public string InitialPaper { get; set; } = "Document";
     public Dictionary<string, ProfileSettings> Profiles { get; set; } = new();
+
+    /// <summary>
+    /// Arahkan profil tertentu di printer tertentu ke antrean Windows lain (mis. Epson Kartu -> antrean
+    /// "EPSON L3250 Kartu" yang borderless-nya dicentang di Printing Preferences).
+    /// </summary>
+    public List<PrinterRoute> PrinterRoutes { get; set; } = new();
+
+    public PrinterRoute? FindRoute(string printer, string profile) =>
+        PrinterRoutes.FirstOrDefault(r =>
+            r.Printer.Equals(printer, StringComparison.OrdinalIgnoreCase)
+            && r.Profile.Equals(profile, StringComparison.OrdinalIgnoreCase));
+}
+
+public sealed class PrinterRoute
+{
+    /// <summary>Printer yang dipilih user di web.</summary>
+    public string Printer { get; set; } = "";
+    /// <summary>Profil yang dialihkan (mis. "Card").</summary>
+    public string Profile { get; set; } = "";
+    /// <summary>Antrean Windows tujuan (printer fisik sama, setting beda).</summary>
+    public string Queue { get; set; } = "";
+    /// <summary>
+    /// true = pakai setting dari Printing Preferences antrean itu apa adanya (aplikasi tidak menimpa
+    /// ukuran/jenis kertas/kualitas/borderless). Perlu untuk driver yang menyimpan borderless di data
+    /// privatnya (Epson), karena PrintTicket standar tidak bisa menyalakannya.
+    /// </summary>
+    public bool UseQueueSettings { get; set; } = true;
+    /// <summary>true = render sampai tepi kertas (area cetak = seluruh kertas).</summary>
+    public bool Borderless { get; set; }
 }
 
 public sealed class ProfileSettings

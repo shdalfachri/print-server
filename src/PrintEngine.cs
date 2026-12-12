@@ -14,10 +14,13 @@ namespace PrintServer;
 /// <summary>Geometri halaman (satuan 1/96 inci) hasil dari PrintTicket + capability driver.</summary>
 public sealed record PageGeometry(WpfSize Page, Rect Imageable)
 {
-    public static PageGeometry From(PrintQueue queue, PrintTicket ticket)
+    /// <param name="forceFullPage">true = borderless: area cetak = seluruh kertas. Driver Epson tidak melaporkan
+    /// area borderless lewat PrintCapabilities, jadi dipaksa dari config (PrinterRoute.Borderless).</param>
+    public static PageGeometry From(PrintQueue queue, PrintTicket ticket, bool forceFullPage = false)
     {
         double w = ticket.PageMediaSize?.Width ?? 793.7, h = ticket.PageMediaSize?.Height ?? 1122.5; // default A4
         if (w > h) (w, h) = (h, w);
+        if (forceFullPage) return new PageGeometry(new WpfSize(w, h), new Rect(0, 0, w, h));
         var area = queue.GetPrintCapabilities(ticket).PageImageableArea;
         var rect = area is null || area.ExtentWidth <= 0
             ? new Rect(0, 0, w, h)
@@ -249,23 +252,54 @@ public static class PrintEngine
     public static IPageSource Open(string path, FileKind kind) =>
         kind == FileKind.Pdf ? new PdfSource(path) : new ImageSource(path);
 
+    /// <summary>
+    /// Tentukan antrean Windows + PrintTicket untuk (printer, profil). Kalau ada PrinterRoute, job dikirim ke
+    /// antrean tujuan dan (bila UseQueueSettings) memakai setting Printing Preferences antrean itu apa adanya.
+    /// Wajib dipanggil di thread STA. Caller harus Dispose queue.
+    /// </summary>
+    public static (PrintQueue Queue, TicketBuilder.Result Tb, bool Borderless, PrinterRoute? Route) Resolve(
+        LocalPrintServer server, AppSettings cfg, string printerName, string profileName)
+    {
+        var profile = cfg.Profiles[profileName];
+        var route = cfg.FindRoute(printerName, profileName);
+        if (route is null)
+        {
+            var q = server.GetPrintQueue(printerName);
+            var r = TicketBuilder.Build(q, profile);
+            bool bl = r.Selected.TryGetValue("PageBorderless", out var b) && b.StartsWith("Borderless");
+            return (q, r, bl, null);
+        }
+
+        PrintQueue queue;
+        try { queue = server.GetPrintQueue(route.Queue); }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException(
+                $"Antrean \"{route.Queue}\" (untuk {profileName} di {printerName}) tidak ditemukan di Windows. " +
+                "Buat dulu dengan setup-epson-kartu.bat (Run as administrator). Detail: " + ex.Message, ex);
+        }
+        var tb = route.UseQueueSettings ? TicketBuilder.FromQueue(queue, profile) : TicketBuilder.Build(queue, profile);
+        return (queue, tb, route.Borderless, route);
+    }
+
     /// <summary>Kirim job ke printer. Wajib dipanggil di thread STA.</summary>
-    public static void Print(string printerName, ProfileSettings profile, PrintJob job, double docDpi, Action<string> log)
+    public static void Print(AppSettings cfg, PrintJob job, Action<string> log)
     {
         using var server = new LocalPrintServer();
-        using var queue = server.GetPrintQueue(printerName);
-        var tb = TicketBuilder.Build(queue, profile);
+        var (queue, tb, borderless, route) = Resolve(server, cfg, job.Printer, job.Profile);
+        using var _q = queue;
+        if (route is not null) log($"Dialihkan ke antrean \"{queue.Name}\"" + (route.UseQueueSettings ? " (pakai setting Printing Preferences antrean)" : ""));
         foreach (var w in tb.Warnings) log("PERINGATAN: " + w);
         log("Setting: " + string.Join(", ", tb.Selected.Select(kv => $"{kv.Key}={kv.Value}")));
 
         var ticket = tb.Ticket;
         ticket.CopyCount = 1; // copy dibuat oleh paginator supaya pasti ter-collate
-        var geo = PageGeometry.From(queue, ticket);
+        var geo = PageGeometry.From(queue, ticket, borderless);
 
         using var src = Open(job.StoredPath, job.Kind);
         job.Pages = src.PageCount;
         // Kartu (4x6 high quality) dirender 600 dpi, dokumen pakai DocumentDpi.
-        double dpi = job.Profile == "Card" ? 600 : docDpi;
+        double dpi = job.Profile == "Card" ? 600 : cfg.DocumentDpi;
         var paginator = new SourcePaginator(src, geo, job.Fit, job.Copies, dpi);
 
         queue.CurrentJobSettings.Description = job.FileName;
@@ -274,12 +308,12 @@ public static class PrintEngine
     }
 
     /// <summary>Render preview halaman ke PNG (untuk tes tanpa mencetak).</summary>
-    public static List<string> Preview(string printerName, ProfileSettings profile, string file, FileKind kind, FitMode fit, string outDir)
+    public static List<string> Preview(AppSettings cfg, string printerName, string profileName, string file, FileKind kind, FitMode fit, string outDir)
     {
         using var server = new LocalPrintServer();
-        using var queue = server.GetPrintQueue(printerName);
-        var tb = TicketBuilder.Build(queue, profile);
-        var geo = PageGeometry.From(queue, tb.Ticket);
+        var (queue, tb, borderless, _) = Resolve(server, cfg, printerName, profileName);
+        using var _q = queue;
+        var geo = PageGeometry.From(queue, tb.Ticket, borderless);
         using var src = Open(file, kind);
         var pag = new SourcePaginator(src, geo, fit, 1, 100);
         Directory.CreateDirectory(outDir);

@@ -64,11 +64,18 @@ app.MapGet("/api/printers/check", (string name) =>
         return Results.Ok(capCache.GetOrAdd(name, n => Sta.Run(() =>
         {
             using var server = new LocalPrintServer();
-            using var queue = server.GetPrintQueue(n);
             return (object)cfg.Profiles.ToDictionary(kv => kv.Key, kv =>
             {
-                var r = TicketBuilder.Build(queue, kv.Value);
-                return new { selected = r.Selected, warnings = r.Warnings };
+                try
+                {
+                    var (queue, r, _, route) = PrintEngine.Resolve(server, cfg, n, kv.Key);
+                    using (queue)
+                        return new { queue = route is null ? null : queue.Name, selected = r.Selected, warnings = r.Warnings };
+                }
+                catch (Exception ex)
+                {
+                    return new { queue = (string?)null, selected = new Dictionary<string, string>(), warnings = new List<string> { ex.Message } };
+                }
             });
         })));
     }
@@ -193,12 +200,12 @@ static int RunCli(string[] args)
                 var st = Printers.Get(printer);
                 Console.WriteLine($"Printer: {st.Name} | online={st.Online} | {st.Status}");
                 using var server = new LocalPrintServer();
-                using var queue = server.GetPrintQueue(printer);
                 foreach (var (name, prof) in cfg.Profiles)
                 {
-                    var r = TicketBuilder.Build(queue, prof);
-                    var geo = PageGeometry.From(queue, r.Ticket);
-                    Console.WriteLine($"\n[{name}] {prof.Label}");
+                    var (queue, r, borderless, route) = PrintEngine.Resolve(server, cfg, printer, name);
+                    using var _q = queue;
+                    var geo = PageGeometry.From(queue, r.Ticket, borderless);
+                    Console.WriteLine($"\n[{name}] {prof.Label}" + (route is null ? "" : $"  -> antrean \"{queue.Name}\"{(route.UseQueueSettings ? " (setting Printing Preferences)" : "")}"));
                     foreach (var kv in r.Selected) Console.WriteLine($"  {kv.Key,-20} = {kv.Value}");
                     Console.WriteLine($"  Kertas {geo.Page.Width / 96 * 25.4:F1} x {geo.Page.Height / 96 * 25.4:F1} mm, area cetak {geo.Imageable.Width / 96 * 25.4:F1} x {geo.Imageable.Height / 96 * 25.4:F1} mm @({geo.Imageable.X / 96 * 25.4:F1},{geo.Imageable.Y / 96 * 25.4:F1})");
                     foreach (var w in r.Warnings) Console.WriteLine("  PERINGATAN: " + w);
@@ -211,9 +218,8 @@ static int RunCli(string[] args)
                 // --preview <file> [outDir] [Card|Document]
                 var isPdf = file.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase);
                 var mode = args.Length > 3 ? args[3] : (isPdf ? "Document" : "Card");
-                var prof = cfg.Profiles[mode];
                 var printer = args.Length > 4 ? args[4] : cfg.ResolveDefaultPrinter();
-                foreach (var p in PrintEngine.Preview(printer, prof, file, isPdf ? FileKind.Pdf : FileKind.Image, mode == "Card" ? FitMode.Fill : FitMode.ShrinkOnly, outDir))
+                foreach (var p in PrintEngine.Preview(cfg, printer, mode, file, isPdf ? FileKind.Pdf : FileKind.Image, mode == "Card" ? FitMode.Fill : FitMode.ShrinkOnly, outDir))
                     Console.WriteLine(p);
             }
         }

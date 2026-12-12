@@ -121,7 +121,7 @@ public sealed class PrintQueueService : IDisposable
         try
         {
             var notes = new List<string>();
-            PrintEngine.Print(job.Printer, _cfg.Profiles[job.Profile], job, _cfg.DocumentDpi, m =>
+            PrintEngine.Print(_cfg, job, m =>
             {
                 notes.Add(m);
                 _log.LogInformation("[{File}] {Msg}", job.FileName, m);
