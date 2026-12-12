@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Print Server</title>
+<style>
+  :root { --bg:#f4f5f7; --card:#fff; --tx:#1d2330; --mut:#6b7280; --pri:#2563eb; --ok:#16a34a; --warn:#d97706; --err:#dc2626; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--tx); }
+  main { max-width:720px; margin:0 auto; padding:16px; }
+  h1 { font-size:1.3rem; margin:8px 0 12px; }
+  .card { background:var(--card); border-radius:12px; padding:16px; margin-bottom:14px; box-shadow:0 1px 3px rgba(0,0,0,.08); }
+  .status { display:flex; gap:10px; align-items:center; flex-wrap:wrap; font-size:.95rem; }
+  .dot { width:10px; height:10px; border-radius:50%; background:var(--mut); display:inline-block; }
+  .dot.ok { background:var(--ok); } .dot.bad { background:var(--err); }
+  #drop { border:2px dashed #c3c8d2; border-radius:12px; padding:28px 12px; text-align:center; cursor:pointer; transition:.15s; }
+  #drop.over { border-color:var(--pri); background:#eef4ff; }
+  #drop b { color:var(--pri); }
+  .rules { font-size:.85rem; color:var(--mut); margin-top:10px; line-height:1.5; }
+  .files { margin:10px 0 0; padding:0; list-style:none; font-size:.9rem; }
+  .files li { display:flex; justify-content:space-between; gap:8px; padding:6px 0; border-bottom:1px solid #eee; }
+  .tag { font-size:.75rem; padding:2px 8px; border-radius:99px; background:#eef2ff; color:#3730a3; white-space:nowrap; }
+  .tag.photo { background:#fdf2f8; color:#9d174d; }
+  .row { display:flex; gap:12px; flex-wrap:wrap; align-items:end; margin-top:12px; }
+  label { font-size:.85rem; color:var(--mut); display:block; margin-bottom:4px; }
+  input[type=number], select, input[type=password] { padding:9px 10px; border:1px solid #d1d5db; border-radius:8px; font-size:1rem; }
+  input[type=number] { width:80px; }
+  button { padding:10px 18px; border:0; border-radius:8px; background:var(--pri); color:#fff; font-size:1rem; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:default; }
+  button.sec { background:#e5e7eb; color:var(--tx); }
+  button.small { padding:5px 10px; font-size:.8rem; }
+  .msg { margin-top:10px; font-size:.9rem; }
+  .msg.err { color:var(--err); }
+  .paper { background:#fff7ed; border:1px solid #fed7aa; border-radius:10px; padding:12px; margin-bottom:14px; }
+  .paper b { color:#9a3412; }
+  .job { display:grid; grid-template-columns:1fr auto; gap:4px 10px; padding:10px 0; border-bottom:1px solid #eee; font-size:.9rem; }
+  .job:last-child { border:0; }
+  .job .meta { color:var(--mut); font-size:.8rem; }
+  .st { font-weight:600; font-size:.8rem; }
+  .st.Sent { color:var(--ok); } .st.Failed { color:var(--err); } .st.WaitingPaper { color:var(--warn); }
+  .st.Printing, .st.Queued { color:var(--pri); } .st.Canceled { color:var(--mut); }
+  .modes { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:14px; }
+  .mode { border:2px solid #d1d5db; border-radius:12px; padding:12px; cursor:pointer; background:#fff; text-align:left; color:var(--tx); font-size:.95rem; }
+  .mode .t { font-weight:700; font-size:1.05rem; margin-bottom:4px; }
+  .mode .d { font-size:.8rem; color:var(--mut); line-height:1.4; }
+  .mode.sel { border-color:var(--pri); background:#eef4ff; }
+  .head { display:flex; justify-content:space-between; align-items:center; }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>🖨️ Print Server</h1>
+
+  <div class="card">
+    <label for="printerSel">Printer</label>
+    <div style="display:flex;gap:8px;align-items:center">
+      <select id="printerSel" style="flex:1;min-width:0"></select>
+      <button class="sec small" id="btnReload" title="Muat ulang daftar printer">↻</button>
+    </div>
+    <div class="status" style="margin-top:10px">
+      <span class="dot" id="pdot"></span>
+      <span id="pstat">memuat…</span>
+      <span style="margin-left:auto;font-size:.85rem;color:var(--mut)">Kertas terpasang: <b id="curPaper">-</b></span>
+    </div>
+    <div id="capWarn" class="msg err hidden" style="font-size:.85rem"></div>
+  </div>
+
+  <div id="paperBox" class="paper hidden"></div>
+
+  <div class="card">
+    <div style="font-size:.85rem;color:var(--mut);margin-bottom:6px">1. Pilih jenis cetak</div>
+    <div class="modes">
+      <button type="button" class="mode" data-mode="Card"><div class="t">🪪 Kartu</div><div class="d">4x6 inci · Glossy photo paper · High quality · tanpa pinggir</div></button>
+      <button type="button" class="mode" data-mode="Document"><div class="t">📄 Dokumen</div><div class="d">A4 · Plain paper · Standard</div></button>
+    </div>
+    <div style="font-size:.85rem;color:var(--mut);margin-bottom:6px">2. Pilih file</div>
+    <div id="drop">
+      <div style="font-size:2rem">📄 🖼️</div>
+      <div><b>Pilih file</b> atau seret ke sini</div>
+      <div style="font-size:.85rem;color:var(--mut)">PDF atau gambar (JPG, PNG, HEIC, dll.)</div>
+      <input id="file" type="file" multiple accept=".pdf,image/*" hidden>
+    </div>
+    <ul class="files" id="fileList"></ul>
+    <div class="row">
+      <div><label>Jumlah copy</label><input id="copies" type="number" min="1" max="50" value="1"></div>
+      <div id="fitWrap" class="hidden"><label>Posisi di kartu</label>
+        <select id="fit">
+          <option value="Fill">Penuh (crop sedikit)</option>
+          <option value="Fit">Utuh (ada pinggir)</option>
+        </select>
+      </div>
+      <div id="pinWrap" class="hidden"><label>PIN</label><input id="pin" type="password" inputmode="numeric" style="width:110px"></div>
+      <button id="btnPrint" disabled>Print</button>
+    </div>
+    <div class="msg" id="msg"></div>
+  </div>
+
+  <div class="card">
+    <div class="head"><b>Antrian</b><button class="sec small" id="btnClear">Bersihkan riwayat</button></div>
+    <div id="jobs"><div class="meta" style="padding:10px 0;color:var(--mut)">Belum ada job.</div></div>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let info = null, files = [], mode = localStorage.getItem('mode') || '', printer = localStorage.getItem('printer') || '', printers = [];
+const capCache = {};
+const isPdf = f => /\.pdf$/i.test(f.name) || f.type === 'application/pdf';
+const stLabel = { Queued:'Antri', WaitingPaper:'Tunggu ganti kertas', Printing:'Mencetak', Sent:'Terkirim', Failed:'Gagal', Canceled:'Batal' };
+
+$('pin').value = localStorage.getItem('pin') || '';
+const headers = () => ({ 'X-Pin': $('pin').value });
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { ...opts, headers: { ...headers(), ...(opts.headers || {}) } });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+
+function renderFiles() {
+  $('fileList').innerHTML = files.map((f, i) =>
+    `<li><span>${esc(f.name)} <span style="color:var(--mut)">(${(f.size/1048576).toFixed(1)} MB)</span></span>
+     <span><button class="sec small" onclick="files.splice(${i},1);renderFiles()">✕</button></span></li>`).join('');
+  updateBtn();
+}
+function updateBtn() {
+  $('btnPrint').disabled = files.length === 0 || !mode;
+  $('btnPrint').textContent = mode === 'Card' ? 'Print Kartu' : mode === 'Document' ? 'Print Dokumen' : 'Pilih jenis cetak dulu';
+  $('fitWrap').classList.toggle('hidden', mode !== 'Card');
+  document.querySelectorAll('.mode').forEach(b => b.classList.toggle('sel', b.dataset.mode === mode));
+}
+document.querySelectorAll('.mode').forEach(b => b.onclick = () => { mode = b.dataset.mode; localStorage.setItem('mode', mode); updateBtn(); });
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+function addFiles(list) {
+  for (const f of list) {
+    if (isPdf(f) || f.type.startsWith('image/') || /\.(heic|heif|jpe?g|png|bmp|gif|tiff?|webp)$/i.test(f.name)) files.push(f);
+    else showMsg(`${f.name}: hanya PDF atau gambar`, true);
+  }
+  renderFiles();
+}
+
+async function loadPrinters() {
+  try { printers = await api('/api/printers'); }
+  catch (e) { showMsg('Gagal memuat printer: ' + e.message, true); return; }
+  if (!printers.some(p => p.name === printer)) printer = info.defaultPrinter || (printers.find(p => p.online) || printers[0] || {}).name || '';
+  $('printerSel').innerHTML = printers.length ? printers.map(p =>
+    `<option value="${esc(p.name)}" ${p.name === printer ? 'selected' : ''}>${p.online ? '🟢' : '⚪'} ${esc(p.name)}${p.online ? '' : ' (offline)'}${p.name === info.defaultPrinter ? ' · default' : ''}</option>`).join('')
+    : '<option value="">Tidak ada printer</option>';
+  checkPrinter();
+}
+
+async function checkPrinter() {
+  const box = $('capWarn');
+  box.classList.add('hidden');
+  if (!printer) return;
+  try {
+    const c = capCache[printer] ||= await api('/api/printers/check?name=' + encodeURIComponent(printer));
+    const names = { Card:'Kartu', Document:'Dokumen' };
+    const w = Object.entries(c).flatMap(([k, v]) => v.warnings.map(x => `${names[k] || k}: ${x}`));
+    if (w.length) { box.innerHTML = '⚠️ Driver printer ini tidak mendukung semua setting:<br>' + w.map(esc).join('<br>'); box.classList.remove('hidden'); }
+  } catch (e) { box.textContent = e.message; box.classList.remove('hidden'); }
+}
+
+$('printerSel').onchange = e => { printer = e.target.value; localStorage.setItem('printer', printer); checkPrinter(); refresh(); };
+$('btnReload').onclick = () => { Object.keys(capCache).forEach(k => delete capCache[k]); loadPrinters().then(refresh); };
+
+function showMsg(t, err) { $('msg').textContent = t; $('msg').className = 'msg' + (err ? ' err' : ''); }
+
+$('drop').onclick = () => $('file').click();
+$('file').onchange = e => { addFiles(e.target.files); e.target.value = ''; };
+['dragenter','dragover'].forEach(ev => $('drop').addEventListener(ev, e => { e.preventDefault(); $('drop').classList.add('over'); }));
+['dragleave','drop'].forEach(ev => $('drop').addEventListener(ev, e => { e.preventDefault(); $('drop').classList.remove('over'); }));
+$('drop').addEventListener('drop', e => addFiles(e.dataTransfer.files));
+
+$('btnPrint').onclick = async () => {
+  localStorage.setItem('pin', $('pin').value);
+  const fd = new FormData();
+  files.forEach(f => fd.append('files', f, f.name));
+  fd.append('copies', $('copies').value);
+  fd.append('fit', $('fit').value);
+  fd.append('mode', mode);
+  fd.append('printer', printer);
+  $('btnPrint').disabled = true;
+  showMsg('Mengupload…');
+  try {
+    const r = await api('/api/print', { method:'POST', body:fd });
+    showMsg(`${r.jobs.length} file masuk antrian ke ${r.printer}.` + (r.printerOnline ? '' : ' ⚠️ Printer sedang offline, job akan tertahan di Windows sampai printer tersambung.') + (r.errors.length ? ' ' + r.errors.join('; ') : ''), r.errors.length > 0 || !r.printerOnline);
+    files = []; renderFiles(); refresh();
+  } catch (e) { showMsg('Gagal: ' + e.message, true); $('btnPrint').disabled = false; }
+};
+
+$('btnClear').onclick = async () => { await api('/api/jobs/clear', { method:'POST' }).catch(e => showMsg(e.message, true)); refresh(); };
+
+async function cancelJob(id) { await api(`/api/jobs/${id}/cancel`, { method:'POST' }).catch(e => showMsg(e.message, true)); refresh(); }
+async function confirmPaper(p, pr) { await api(`/api/paper/${p}?printer=${encodeURIComponent(pr)}`, { method:'POST' }).catch(e => showMsg(e.message, true)); refresh(); }
+
+async function refresh() {
+  try {
+    const s = await api('/api/status?printer=' + encodeURIComponent(printer));
+    $('pstat').textContent = s.printer.status + (s.printer.jobs ? ` (${s.printer.jobs} job di antrian Windows)` : '');
+    $('pdot').className = 'dot ' + (s.printer.online ? 'ok' : 'bad');
+    $('curPaper').textContent = s.currentPaperLabel;
+
+    const waiting = s.jobs.filter(j => j.state === 'WaitingPaper');
+    if (waiting.length) {
+      $('paperBox').innerHTML = waiting.map(w => `<div style="margin-bottom:8px">⚠️ <b>${esc(w.printer)}</b>: job berikutnya butuh kertas lain.<br>
+        Pasang kertas <b>${esc(w.profileLabel)}</b>, lalu
+        <div style="margin-top:6px"><button onclick="confirmPaper('${w.profile}', ${esc(JSON.stringify(w.printer))})">Kertas sudah diganti, lanjut print</button></div></div>`).join('');
+      $('paperBox').classList.remove('hidden');
+    } else $('paperBox').classList.add('hidden');
+
+    $('jobs').innerHTML = s.jobs.length ? s.jobs.map(j => `
+      <div class="job">
+        <div>${esc(j.fileName)}<div class="meta">${j.createdAt} · ${esc(j.printer)} · ${esc(j.profileLabel)} · ${j.copies}x${j.pages ? ` · ${j.pages} hal` : ''}</div>
+          ${j.message ? `<div class="meta">${esc(j.message)}</div>` : ''}</div>
+        <div style="text-align:right"><div class="st ${j.state}">${stLabel[j.state] || j.state}</div>
+          ${['Queued','WaitingPaper'].includes(j.state) ? `<button class="sec small" onclick="cancelJob('${j.id}')">Batal</button>` : ''}</div>
+      </div>`).join('') : '<div class="meta" style="padding:10px 0;color:var(--mut)">Belum ada job.</div>';
+  } catch (e) {
+    if (/PIN/.test(e.message)) { $('pinWrap').classList.remove('hidden'); $('pstat').textContent = 'Masukkan PIN'; }
+    else $('pstat').textContent = 'Server tidak terjangkau';
+    $('pdot').className = 'dot bad';
+  }
+}
+
+(async () => {
+  info = await fetch('/api/info').then(r => r.json());
+  if (info.pinRequired) $('pinWrap').classList.remove('hidden');
+  if (!(mode in info.profiles)) mode = '';
+  updateBtn();
+  await loadPrinters();
+  refresh();
+  setInterval(refresh, 3000);
+})();
+</script>
+</body>
+</html>
