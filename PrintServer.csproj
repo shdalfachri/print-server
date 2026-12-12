@@ -10,6 +10,8 @@
     <RootNamespace>PrintServer</RootNamespace>
     <AssemblyName>PrintServer</AssemblyName>
     <NoWarn>$(NoWarn);CA1416</NoWarn>
+    <!-- Jangan ikutkan output portable/publish lama ke build (penyebab publish\publish\... bertumpuk) -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);dist\**;publish\**;uploads\**;*.zip</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>

@@ -161,7 +161,7 @@ async function checkPrinter() {
     const c = capCache[printer] ||= await api('/api/printers/check?name=' + encodeURIComponent(printer));
     const names = { Card:'Kartu', Document:'Dokumen' };
     const w = Object.entries(c).flatMap(([k, v]) => v.warnings.map(x => `${names[k] || k}: ${x}`));
-    if (w.length) { box.innerHTML = '⚠️ Driver printer ini tidak mendukung semua setting:<br>' + w.map(esc).join('<br>'); box.classList.remove('hidden'); }
+    if (w.length) { box.innerHTML = '⚠️ Sebagian setting tidak bisa dipakai di printer ini:<br>' + w.map(esc).join('<br>'); box.classList.remove('hidden'); }
   } catch (e) { box.textContent = e.message; box.classList.remove('hidden'); }
 }
 

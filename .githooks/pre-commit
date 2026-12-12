@@ -1,0 +1,11 @@
+#!/bin/sh
+# Tolak commit yang mengubah kode/config tanpa ikut mengupdate versi portable.
+changed=$(git diff --cached --name-only)
+if echo "$changed" | grep -qE '^(src/|wwwroot/|appsettings\.json$|PrintServer\.csproj$|[^/]+\.bat$)'; then
+  if ! echo "$changed" | grep -q '^PrintServer-portable\.zip$'; then
+    echo "[pre-commit] Kode/config berubah tapi PrintServer-portable.zip tidak ikut di-commit."
+    echo "             Jalankan: python build_portable.py  lalu: git add -A dist PrintServer-portable.zip"
+    exit 1
+  fi
+fi
+exit 0
