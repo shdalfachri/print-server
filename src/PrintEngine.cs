@@ -302,7 +302,7 @@ public static class PrintEngine
         double dpi = job.Profile == "Card" ? 600 : cfg.DocumentDpi;
         var paginator = new SourcePaginator(src, geo, job.Fit, job.Copies, dpi);
 
-        queue.CurrentJobSettings.Description = job.FileName;
+        queue.CurrentJobSettings.Description = Spooler.DocumentName(job); // dikenali di panel Antrean Windows
         var writer = PrintQueue.CreateXpsDocumentWriter(queue);
         writer.Write(paginator, ticket);
     }

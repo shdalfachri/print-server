@@ -47,6 +47,14 @@
   .mode.sel { border-color:var(--pri); background:#eef4ff; }
   .head { display:flex; justify-content:space-between; align-items:center; }
   .hidden { display:none; }
+  .src { font-size:.7rem; padding:1px 7px; border-radius:99px; white-space:nowrap; font-weight:600; }
+  .src.PrintServer { background:#dcfce7; color:#166534; }
+  .src.Other { background:#fef3c7; color:#92400e; }
+  .sq { margin-top:10px; }
+  .sq h3 { font-size:.95rem; margin:12px 0 4px; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .sq .acts { display:flex; gap:4px; flex-wrap:wrap; justify-content:flex-end; }
+  .sq .err { color:var(--err); }
+  .admin-on { color:var(--ok); font-size:.8rem; }
 </style>
 </head>
 <body>
@@ -100,6 +108,16 @@
   <div class="card">
     <div class="head"><b>Antrian</b><button class="sec small" id="btnClear">Bersihkan riwayat</button></div>
     <div id="jobs"><div class="meta" style="padding:10px 0;color:var(--mut)">Belum ada job.</div></div>
+  </div>
+  <div class="card">
+    <div class="head"><b>Antrean Windows di laptop server</b>
+      <span id="adminBox" style="display:flex;gap:6px;align-items:center">
+        <input id="adminPin" type="password" inputmode="numeric" placeholder="PIN admin" style="width:110px;padding:5px 8px;font-size:.85rem">
+        <button class="sec small" id="btnAdmin">Masuk admin</button>
+      </span>
+    </div>
+    <div class="meta" style="font-size:.8rem;color:var(--mut);margin-top:4px">Semua job yang sedang ada di spooler Windows, termasuk dari aplikasi lain. Batal, jeda, lanjut, ulang dan kosongkan hanya untuk admin.</div>
+    <div id="spool" class="sq"><div class="meta" style="color:var(--mut)">memuat…</div></div>
   </div>
 </main>
 
@@ -198,6 +216,66 @@ $('btnClear').onclick = async () => { await api('/api/jobs/clear', { method:'POS
 async function cancelJob(id) { await api(`/api/jobs/${id}/cancel`, { method:'POST' }).catch(e => showMsg(e.message, true)); refresh(); }
 async function confirmPaper(p, pr) { await api(`/api/paper/${p}?printer=${encodeURIComponent(pr)}`, { method:'POST' }).catch(e => showMsg(e.message, true)); refresh(); }
 
+// ---- Antrean Windows ----
+let adminPin = sessionStorage.getItem('adminPin') || '';
+let adminEnabled = false;
+const jobActLabel = { cancel:'Batal', pause:'Jeda', resume:'Lanjut', restart:'Ulang' };
+function renderAdminBox() {
+  const box = $('adminBox');
+  if (!adminEnabled) { box.innerHTML = '<span class="meta" style="font-size:.75rem;color:var(--mut)">Atur antrean: nonaktif (AdminPin belum diisi)</span>'; return; }
+  if (adminPin) box.innerHTML = '<span class="admin-on">🔓 Admin</span><button class="sec small" onclick="adminLogout()">Keluar</button>';
+  else {
+    box.innerHTML = '<input id="adminPin" type="password" inputmode="numeric" placeholder="PIN admin" style="width:110px;padding:5px 8px;font-size:.85rem"><button class="sec small" onclick="adminLogin()">Masuk admin</button>';
+  }
+}
+async function adminLogin() {
+  const pin = $('adminPin').value;
+  try { await api('/api/admin/check', { method:'POST', headers:{ 'X-Admin-Pin': pin } }); adminPin = pin; sessionStorage.setItem('adminPin', pin); }
+  catch (e) { showMsg('Admin: ' + e.message, true); }
+  renderAdminBox(); refreshSpool();
+}
+function adminLogout() { adminPin = ''; sessionStorage.removeItem('adminPin'); renderAdminBox(); refreshSpool(); }
+async function spoolAct(url, confirmText) {
+  if (confirmText && !confirm(confirmText)) return;
+  try { await api(url, { method:'POST', headers:{ 'X-Admin-Pin': adminPin } }); }
+  catch (e) { showMsg(e.message, true); if (/PIN admin/.test(e.message)) adminLogout(); }
+  refreshSpool();
+}
+const enc = encodeURIComponent;
+function jobButtons(q, j) {
+  if (!adminPin) return '';
+  const u = a => `/api/spool/job?printer=${enc(q.name)}&id=${j.id}&action=${a}`;
+  const b = (a, c) => `<button class="sec small" onclick='spoolAct(${JSON.stringify(u(a))}, ${JSON.stringify(c || '')})'>${jobActLabel[a]}</button>`;
+  return [b('cancel', `Batalkan "${j.document}" (${j.sourceLabel})?`), j.paused ? b('resume') : b('pause'), b('restart', `Cetak ulang "${j.document}" dari awal?`)].join('');
+}
+function queueButtons(q) {
+  if (!adminPin) return '';
+  const u = a => `/api/spool/queue?printer=${enc(q.name)}&action=${a}`;
+  return (q.paused
+      ? `<button class="sec small" onclick='spoolAct(${JSON.stringify(u('resume'))})'>▶ Lanjutkan printer</button>`
+      : `<button class="sec small" onclick='spoolAct(${JSON.stringify(u('pause'))})'>⏸ Jeda printer</button>`)
+    + (q.jobs.length ? `<button class="sec small" onclick='spoolAct(${JSON.stringify(u('purge'))}, ${JSON.stringify(`Hapus SEMUA ${q.jobs.length} job di ${q.name}? (termasuk dari aplikasi lain)`)})'>🗑 Kosongkan</button>` : '');
+}
+async function refreshSpool() {
+  try {
+    const r = await api('/api/spool');
+    if (r.adminEnabled !== adminEnabled) { adminEnabled = r.adminEnabled; if (!adminEnabled) adminPin = ''; renderAdminBox(); }
+    $('spool').innerHTML = r.queues.map(q => `
+      <h3>${q.online ? '🟢' : '⚪'} ${esc(q.name)}${q.routeOf ? ` <span class="tag">antrean khusus ${esc(q.routeOf)}</span>` : ''}
+        ${q.paused ? '<span class="tag" style="background:#fee2e2;color:#991b1b">printer dijeda</span>' : ''}
+        <span class="meta" style="font-weight:400;font-size:.8rem;color:var(--mut)">${esc(q.status)}</span>
+        <span class="acts" style="margin-left:auto">${queueButtons(q)}</span></h3>
+      ${q.error ? `<div class="meta err">${esc(q.error)}</div>` : ''}
+      ${q.jobs.length ? q.jobs.map(j => `
+        <div class="job">
+          <div><span class="src ${j.source}">${esc(j.sourceLabel)}${j.webJobId ? ' · ' + esc(j.webJobId) : ''}</span> ${esc(j.document)}
+            <div class="meta">#${j.position} · ${esc(j.submitted)} · ${esc(j.owner)} · ${j.pages ? `${j.pagesPrinted}/${j.pages} hal · ` : ''}${(j.sizeBytes/1048576).toFixed(1)} MB</div></div>
+          <div style="text-align:right"><div class="st ${j.error ? 'Failed' : j.paused ? 'WaitingPaper' : 'Printing'}">${esc(j.status)}</div>
+            <div class="acts">${jobButtons(q, j)}</div></div>
+        </div>`).join('') : '<div class="meta" style="color:var(--mut);font-size:.8rem">Kosong</div>'}`).join('');
+  } catch (e) { $('spool').innerHTML = `<div class="meta err">${esc(e.message)}</div>`; }
+}
+
 async function refresh() {
   try {
     const s = await api('/api/status?printer=' + encodeURIComponent(printer));
@@ -215,7 +293,7 @@ async function refresh() {
 
     $('jobs').innerHTML = s.jobs.length ? s.jobs.map(j => `
       <div class="job">
-        <div>${esc(j.fileName)}<div class="meta">${j.createdAt} · ${esc(j.printer)} · ${esc(j.profileLabel)} · ${j.copies}x${j.pages ? ` · ${j.pages} hal` : ''}</div>
+        <div>${esc(j.fileName)}<div class="meta">${j.createdAt} · ${esc(j.shortId)} · ${esc(j.printer)} · ${esc(j.profileLabel)} · ${j.copies}x${j.pages ? ` · ${j.pages} hal` : ''}</div>
           ${j.message ? `<div class="meta">${esc(j.message)}</div>` : ''}</div>
         <div style="text-align:right"><div class="st ${j.state}">${stLabel[j.state] || j.state}</div>
           ${['Queued','WaitingPaper'].includes(j.state) ? `<button class="sec small" onclick="cancelJob('${j.id}')">Batal</button>` : ''}</div>
@@ -233,8 +311,10 @@ async function refresh() {
   if (!(mode in info.profiles)) mode = '';
   updateBtn();
   await loadPrinters();
-  refresh();
+  adminEnabled = info.adminEnabled; renderAdminBox();
+  refresh(); refreshSpool();
   setInterval(refresh, 3000);
+  setInterval(refreshSpool, 3000);
 })();
 </script>
 </body>
