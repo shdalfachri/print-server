@@ -125,7 +125,7 @@ public sealed class PrintQueueService : IDisposable
             {
                 notes.Add(m);
                 _log.LogInformation("[{File}] {Msg}", job.FileName, m);
-            });
+            }, (n, total) => job.Message = $"Mengirim ke printer... halaman {n} dari {total}");
             lock (_lock) _paper[job.Printer] = job.Profile;
             job.State = JobState.Sent;
             var warn = notes.Where(n => n.StartsWith("PERINGATAN")).ToList();

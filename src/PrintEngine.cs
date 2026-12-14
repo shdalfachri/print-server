@@ -194,8 +194,12 @@ public sealed class SourcePaginator : DocumentPaginator
     public override WpfSize PageSize { get; set; }
     public override IDocumentPaginatorSource? Source => null;
 
+    /// <summary>Dipanggil saat halaman ke-(n+1) dari PageCount mulai dirender untuk dikirim ke printer.</summary>
+    public Action<int, int>? OnPage { get; init; }
+
     public override DocumentPage GetPage(int pageNumber)
     {
+        OnPage?.Invoke(pageNumber + 1, PageCount);
         var idx = _pages[pageNumber % _pages.Count];
         var visual = BuildVisual(idx);
         var full = new Rect(_geo.Page);
@@ -282,6 +286,14 @@ public static class PrintEngine
 
         PrintQueue queue;
         try { queue = server.GetPrintQueue(route.Queue); }
+        catch (Exception) when (route.Optional)
+        {
+            // Antrean opsional belum dibuat (mis. laptop lain belum jalankan setup-epson-dokumen.bat): pakai printer asli.
+            var q = server.GetPrintQueue(printerName);
+            var r = TicketBuilder.Build(q, profile);
+            bool bl = r.Selected.TryGetValue("PageBorderless", out var b) && b.StartsWith("Borderless");
+            return (q, r, bl, null);
+        }
         catch (Exception ex)
         {
             throw new InvalidOperationException(
@@ -293,7 +305,8 @@ public static class PrintEngine
     }
 
     /// <summary>Kirim job ke printer. Wajib dipanggil di thread STA.</summary>
-    public static void Print(AppSettings cfg, PrintJob job, Action<string> log)
+    /// <param name="progress">Dipanggil tiap halaman mulai dikirim (halaman ke-n, total), supaya status web tidak terlihat macet.</param>
+    public static void Print(AppSettings cfg, PrintJob job, Action<string> log, Action<int, int>? progress = null)
     {
         using var server = new LocalPrintServer();
         var (queue, tb, borderless, route) = Resolve(server, cfg, job.Printer, job.Profile);
@@ -312,9 +325,10 @@ public static class PrintEngine
         job.Pages = pages.Count;
         job.TotalPages = src.PageCount;
         if (pages.Count != src.PageCount) log($"Halaman: {PageRange.Describe(pages)} dari {src.PageCount}");
-        // Kartu (4x6 high quality) dirender 600 dpi, dokumen pakai DocumentDpi.
-        double dpi = job.Profile == "Card" ? 600 : cfg.DocumentDpi;
-        var paginator = new SourcePaginator(src, geo, job.Fit, job.Copies, dpi, pages);
+        // Kartu (4x6 high quality) dirender 600 dpi, dokumen pakai DocumentDpi; route boleh menimpa (mis. antrean V4).
+        double dpi = route?.Dpi ?? (job.Profile == "Card" ? 600 : cfg.DocumentDpi);
+        log($"Render {dpi} dpi");
+        var paginator = new SourcePaginator(src, geo, job.Fit, job.Copies, dpi, pages) { OnPage = progress };
 
         queue.CurrentJobSettings.Description = Spooler.DocumentName(job); // dikenali di panel Antrean Windows
         var writer = PrintQueue.CreateXpsDocumentWriter(queue);
