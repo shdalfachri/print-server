@@ -11,6 +11,8 @@ public static class TicketBuilder
 {
     static readonly XNamespace Psf = "http://schemas.microsoft.com/windows/2003/08/printing/printschemaframework";
 
+    static readonly HashSet<string> NeutralOptions = new(StringComparer.OrdinalIgnoreCase) { "None", "Normal", "Standard" };
+
     public sealed record Result(PrintTicket Ticket, Dictionary<string, string> Selected, List<string> Warnings);
 
     public static Result Build(PrintQueue queue, ProfileSettings profile)
@@ -33,7 +35,10 @@ public static class TicketBuilder
                 .FirstOrDefault(f => Local((string?)f.Attribute("name")) == featureName);
             if (feature is null)
             {
-                warnings.Add($"Driver tidak punya fitur {featureName}");
+                // Fitur tidak ada tapi yang diminta memang nilai netral (Off/Standard), mis. driver Epson V4 yang
+                // tidak punya pilihan kualitas/borderless: hasilnya sama, jangan tampilkan peringatan.
+                if (!candidates.Any(c => NeutralOptions.Contains(c)))
+                    warnings.Add($"Driver tidak punya fitur {featureName}");
                 continue;
             }
 

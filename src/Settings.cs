@@ -18,7 +18,11 @@ public sealed class AppSettings
     public string Pin { get; set; } = "";
     /// <summary>PIN admin untuk mengatur antrean Windows (batal/jeda/lanjut/ulang/kosongkan). Kosong = fitur atur dimatikan.</summary>
     public string AdminPin { get; set; } = "";
-    public int DocumentDpi { get; set; } = 300;
+    /// <summary>
+    /// Resolusi render profil Dokumen. 200 dpi cukup tajam untuk A4 plain/standard dan spool ~4x lebih kecil
+    /// dari 300 dpi di driver lama (V3) yang membongkar gambar jadi data mentah. Bisa ditimpa per route (PrinterRoute.Dpi).
+    /// </summary>
+    public int DocumentDpi { get; set; } = 200;
     public int MaxUploadMB { get; set; } = 100;
     public bool ConfirmPaperChange { get; set; } = true;
     public string InitialPaper { get; set; } = "Document";
@@ -52,6 +56,13 @@ public sealed class PrinterRoute
     public bool UseQueueSettings { get; set; } = true;
     /// <summary>true = render sampai tepi kertas (area cetak = seluruh kertas).</summary>
     public bool Borderless { get; set; }
+    /// <summary>
+    /// true = kalau antrean tujuan belum dibuat di laptop ini, cetak lewat printer aslinya saja (bukan error).
+    /// Dipakai untuk antrean Dokumen driver V4 yang sifatnya optimasi, bukan wajib.
+    /// </summary>
+    public bool Optional { get; set; }
+    /// <summary>Resolusi render khusus antrean ini (kosong = default profil: Kartu 600, Dokumen DocumentDpi).</summary>
+    public int? Dpi { get; set; }
 }
 
 public sealed class ProfileSettings
